@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_reminder_channel">Cleaning reminders</string>
+    <string name="home_reminder_notification_title">Time for a little cleaning</string>
+    <string name="home_reminder_notification_body">Open the current cleaning plan.</string>
+</resources>

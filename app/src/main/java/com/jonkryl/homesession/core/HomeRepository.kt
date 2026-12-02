@@ -42,14 +42,21 @@ class HomeRepository(context: Context, clock: Clock? = null) {
     val today: LocalDate get() = store.today
     fun initializeEmpty() = store.initializeEmpty()
     fun applyStarterTemplates(language: String) = store.applyStarterTemplates(language)
+    fun startFiveMinutePlanWithTemplates(language: String): SessionPlan = store.startFiveMinutePlanWithTemplates(language)
     fun saveRoom(name: String, id: String? = null): Room = store.saveRoom(name, id)
     fun deleteRoom(id: String) = store.deleteRoom(id)
     fun newTask(title: String, durationMinutes: Int, intervalDays: Int, roomId: String?, lastDone: LocalDate? = null,
                 priority: TaskPriority = TaskPriority.NORMAL): HomeTask = store.newTask(title, durationMinutes, intervalDays, roomId, lastDone, priority)
     fun saveTask(task: HomeTask): HomeTask = store.saveTask(task)
     fun deleteTask(id: String) = store.deleteTask(id)
-    fun planSession(budgetMinutes: Int): SessionPlan = store.planSession(budgetMinutes)
-    fun startSession(budgetMinutes: Int): SessionPlan = store.startSession(budgetMinutes)
+    fun planSession(budgetMinutes: Int, roomId: String? = null): SessionPlan = store.planSession(budgetMinutes, roomId)
+    fun preparePlan(budgetMinutes: Int, roomId: String? = null): SessionPlan = store.preparePlan(budgetMinutes, roomId)
+    fun resetPlan(budgetMinutes: Int, roomId: String? = null): SessionPlan = store.resetPlan(budgetMinutes, roomId)
+    fun replacementOptions(budgetMinutes: Int, roomId: String?, taskId: String): List<SessionItem> =
+        store.replacementOptions(budgetMinutes, roomId, taskId)
+    fun replacePlanTask(budgetMinutes: Int, roomId: String?, taskId: String, replacementId: String): SessionPlan =
+        store.replacePlanTask(budgetMinutes, roomId, taskId, replacementId)
+    fun startSession(budgetMinutes: Int, roomId: String? = null): SessionPlan = store.startSession(budgetMinutes, roomId)
     fun markDone(taskId: String): Boolean = store.markDone(taskId)
     fun undoDone(taskId: String): Boolean = store.undoDone(taskId)
     fun finishSession() = store.finishSession()

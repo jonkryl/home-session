@@ -12,6 +12,14 @@ object HomeJson {
         return JSONObject().apply {
             put("version", 1)
             put("onboardingComplete", state.onboardingComplete)
+            state.planDraft?.let { draft ->
+                put("planDraft", JSONObject().apply {
+                    put("budgetMinutes", draft.budgetMinutes)
+                    putNullable("roomId", draft.roomId)
+                    put("taskIds", JSONArray(draft.taskIds))
+                    put("omittedTaskIds", JSONArray(draft.omittedTaskIds.sorted()))
+                })
+            }
             put("rooms", array(state.rooms) { JSONObject().put("id", it.id).put("name", it.name) })
             put("tasks", array(state.tasks) { task -> JSONObject().apply {
                 put("id", task.id); put("title", task.title); put("durationMinutes", task.durationMinutes)
@@ -75,6 +83,10 @@ object HomeJson {
                         it.strictInt("durationMinutes"), ExclusionReason.valueOf(it.strictString("reason"))) },
                 ) },
                 onboardingComplete = root.get("onboardingComplete").let { require(it is Boolean) { "Invalid setup flag" }; it as Boolean },
+                planDraft = if (root.isNull("planDraft")) null else root.getJSONObject("planDraft").let { draft ->
+                    PlanDraft(draft.strictInt("budgetMinutes"), draft.nullableString("roomId"),
+                        strings(draft.getJSONArray("taskIds")), strings(draft.getJSONArray("omittedTaskIds")).toSet())
+                },
             )
             validateState(state)
             return state
@@ -96,6 +108,11 @@ object HomeJson {
         it.toString().toIntOrNull() ?: throw IllegalArgumentException("Invalid integer: $key")
     }
     private fun JSONObject.nullableDate(key: String): LocalDate? = nullableString(key)?.let(LocalDate::parse)
+    private fun strings(values: JSONArray): List<String> = (0 until values.length()).map { index ->
+        val value = values.get(index)
+        require(value is String) { "Invalid draft task ID" }
+        value
+    }
     private fun <T> array(values: List<T>, encode: (T) -> JSONObject): JSONArray = JSONArray().apply { values.forEach { put(encode(it)) } }
     private fun <T> objects(values: JSONArray, decode: (JSONObject) -> T): List<T> = (0 until values.length()).map { decode(values.getJSONObject(it)) }
 }

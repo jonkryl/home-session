@@ -28,27 +28,79 @@ object HomePlanner {
         return SelectionReason(if (overdue == 0L) ReasonKind.DUE_TODAY else ReasonKind.OVERDUE, overdue, score)
     }
 
-    fun plan(state: HomeState, budgetMinutes: Int, today: LocalDate): SessionPlan {
+    fun plan(state: HomeState, budgetMinutes: Int, today: LocalDate, roomId: String? = null): SessionPlan =
+        buildPlan(state, budgetMinutes, today, roomId, null)
+
+    internal fun planDraft(state: HomeState, draft: PlanDraft, today: LocalDate): SessionPlan =
+        buildPlan(state, draft.budgetMinutes, today, draft.roomId, draft.takeIf { it.omittedTaskIds.isNotEmpty() })
+
+    internal fun replacementOptions(
+        state: HomeState,
+        plan: SessionPlan,
+        roomId: String?,
+        taskId: String,
+    ): List<SessionItem> {
+        val selected = plan.items.firstOrNull { it.taskId == taskId } ?: return emptyList()
+        val capacity = plan.remainingMinutes + selected.durationMinutes
+        val usedTaskIds = plan.items.mapTo(mutableSetOf(), SessionItem::taskId)
+        return dueItems(state, plan.plannedOn, roomId).filter {
+            it.taskId !in usedTaskIds && it.durationMinutes <= capacity
+        }
+    }
+
+    private fun buildPlan(
+        state: HomeState,
+        budgetMinutes: Int,
+        today: LocalDate,
+        roomId: String?,
+        draft: PlanDraft?,
+    ): SessionPlan {
         require(budgetMinutes in BUDGETS) { "Choose a 5, 15 or 30 minute session" }
         validateDate(today)
         validateState(state)
-        val roomNames = state.rooms.associate { it.id to it.name }
-        val due = state.tasks.filter { status(it, today) == TaskStatus.OVERDUE }
-            .sortedWith(compareByDescending<HomeTask> { reason(it, today).urgencyScore }
-                .thenByDescending { reason(it, today).daysOverdue }.thenBy { it.id })
+        require(roomId == null || state.rooms.any { it.id == roomId }) { "Unknown plan room" }
+        val due = dueItems(state, today, roomId)
+        val selection = if (draft == null) due else {
+            val byId = due.associateBy(SessionItem::taskId)
+            draft.taskIds.mapNotNull(byId::get)
+        }
         var remaining = budgetMinutes
         val items = mutableListOf<SessionItem>()
-        val excluded = mutableListOf<ExcludedTask>()
-        due.forEach { task ->
-            if (task.durationMinutes <= remaining) {
-                items += SessionItem(task.id, task.title, roomNames[task.roomId], task.durationMinutes, task.priority, reason(task, today))
-                remaining -= task.durationMinutes
-            } else {
-                excluded += ExcludedTask(task.id, task.title, task.durationMinutes,
-                    if (task.durationMinutes > budgetMinutes) ExclusionReason.TOO_LONG else ExclusionReason.BUDGET)
+        for (item in selection) {
+            if (item.durationMinutes <= remaining) {
+                items += item
+                remaining -= item.durationMinutes
             }
         }
-        return SessionPlan(budgetMinutes, today, items, excluded,
-            if (items.isNotEmpty()) PlanOutcome.READY else if (due.isEmpty()) PlanOutcome.NO_DUE_TASKS else PlanOutcome.NO_TASK_FITS)
+        val includedIds = items.mapTo(mutableSetOf(), SessionItem::taskId)
+        val excluded = due.mapNotNull { item ->
+            val reason = when {
+                item.taskId in includedIds -> return@mapNotNull null
+                draft != null && item.taskId in draft.omittedTaskIds -> ExclusionReason.MANUAL
+                draft != null && item.taskId in draft.taskIds -> ExclusionReason.TASK_UPDATED
+                item.durationMinutes > budgetMinutes -> ExclusionReason.TOO_LONG
+                item.durationMinutes > remaining -> ExclusionReason.BUDGET
+                else -> return@mapNotNull null
+            }
+            ExcludedTask(item.taskId, item.title, item.durationMinutes, reason)
+        }
+        val outcome = when {
+            items.isNotEmpty() -> PlanOutcome.READY
+            due.isEmpty() -> PlanOutcome.NO_DUE_TASKS
+            draft != null && due.any { it.durationMinutes <= budgetMinutes } -> PlanOutcome.NEEDS_REFRESH
+            else -> PlanOutcome.NO_TASK_FITS
+        }
+        return SessionPlan(budgetMinutes, today, items, excluded, outcome)
+    }
+
+    private fun dueItems(state: HomeState, today: LocalDate, roomId: String?): List<SessionItem> {
+        val roomNames = state.rooms.associate { it.id to it.name }
+        return state.tasks.asSequence()
+            .filter { (roomId == null || it.roomId == roomId) && status(it, today) == TaskStatus.OVERDUE }
+            .map { SessionItem(it.id, it.title, roomNames[it.roomId], it.durationMinutes, it.priority, reason(it, today)) }
+            .sortedWith(compareByDescending<SessionItem> { it.reason.urgencyScore }
+                .thenByDescending { it.reason.daysOverdue }
+                .thenBy { it.taskId })
+            .toList()
     }
 }

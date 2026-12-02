@@ -21,9 +21,9 @@ data class HomeTask(
 
 enum class ReasonKind { NEVER_DONE, DUE_TODAY, OVERDUE }
 data class SelectionReason(val kind: ReasonKind, val daysOverdue: Long, val urgencyScore: Long)
-enum class ExclusionReason { TOO_LONG, BUDGET, TASK_UPDATED }
+enum class ExclusionReason { TOO_LONG, BUDGET, TASK_UPDATED, MANUAL }
 data class ExcludedTask(val taskId: String, val title: String, val durationMinutes: Int, val reason: ExclusionReason)
-enum class PlanOutcome { READY, NO_DUE_TASKS, NO_TASK_FITS }
+enum class PlanOutcome { READY, NO_DUE_TASKS, NO_TASK_FITS, NEEDS_REFRESH }
 
 data class SessionItem(
     val taskId: String,
@@ -45,7 +45,16 @@ data class SessionPlan(
     val outcome: PlanOutcome,
 ) {
     val totalMinutes: Int get() = items.sumOf { it.durationMinutes }
+    val remainingMinutes: Int get() = budgetMinutes - totalMinutes
 }
+
+/** Only the choices are stored. Task details and eligibility are read again from the schedule. */
+data class PlanDraft(
+    val budgetMinutes: Int,
+    val roomId: String?,
+    val taskIds: List<String>,
+    val omittedTaskIds: Set<String> = emptySet(),
+)
 
 data class CleaningSession(
     val id: String,
@@ -78,6 +87,7 @@ data class HomeState(
     val history: List<Completion> = emptyList(),
     val activeSession: CleaningSession? = null,
     val onboardingComplete: Boolean = false,
+    val planDraft: PlanDraft? = null,
 )
 
 internal fun validateState(state: HomeState) {
@@ -86,6 +96,16 @@ internal fun validateState(state: HomeState) {
     require(state.history.map { it.id }.distinct().size == state.history.size) { "Duplicate completion IDs" }
     state.rooms.forEach { require(it.id.isNotBlank() && it.name.isNotBlank() && it.name.length <= 80) { "Invalid room" } }
     val roomIds = state.rooms.map { it.id }.toSet()
+    state.planDraft?.let { draft ->
+        require(state.activeSession == null) { "A draft cannot coexist with an active session" }
+        require(draft.budgetMinutes in HomePlanner.BUDGETS) { "Invalid draft budget" }
+        require(draft.roomId == null || draft.roomId in roomIds) { "Unknown draft room" }
+        require(draft.taskIds.size <= draft.budgetMinutes && draft.taskIds.size == draft.taskIds.toSet().size) {
+            "Invalid draft selection"
+        }
+        require(draft.taskIds.none { it.isBlank() || it in draft.omittedTaskIds } &&
+            draft.omittedTaskIds.none(String::isBlank)) { "Invalid draft task ID" }
+    }
     state.tasks.forEach { task ->
         validateTask(task)
         require(task.roomId == null || task.roomId in roomIds) { "Unknown room" }

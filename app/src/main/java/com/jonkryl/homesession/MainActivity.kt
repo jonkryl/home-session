@@ -2,6 +2,8 @@ package com.jonkryl.homesession
 
 import android.app.AlertDialog
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -9,6 +11,9 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
@@ -18,6 +23,7 @@ import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -28,6 +34,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import com.jonkryl.homesession.ads.BannerController
 import com.jonkryl.homesession.core.ExcludedTask
@@ -41,10 +48,17 @@ import com.jonkryl.homesession.core.Room
 import com.jonkryl.homesession.core.SessionItem
 import com.jonkryl.homesession.core.TaskPriority
 import com.jonkryl.homesession.core.TaskStatus
+import com.jonkryl.homesession.reminders.CleaningReminderController
+import com.jonkryl.homesession.reminders.ReminderSettings
+import com.jonkryl.homesession.reminders.ReminderStatus
+import com.jonkryl.homesession.timing.SessionTimerController
+import com.jonkryl.homesession.timing.SessionTimerState
 import java.text.DateFormat
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.format.TextStyle
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -64,10 +78,24 @@ class MainActivity : ComponentActivity() {
     private var editedRoomId: String? = null
     private var editedTaskId: String? = null
     private var budget = 15
+    private var planRoomId: String? = null
     private var taskFilter: TaskStatus? = null
     private var chosenLastDone: LocalDate? = null
     private var renderedOn: LocalDate? = null
     private var restoredDraft: Bundle? = null
+    private val sessionTimer by lazy { SessionTimerController(this) }
+    private val cleaningReminder by lazy { CleaningReminderController(this) }
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private val timerTick = Runnable { updateTimerPanel() }
+    private var visible = false
+    private var timerPanel: LinearLayout? = null
+    private var timerReadout: TextView? = null
+    private var displayedTimerState: SessionTimerState? = null
+    private var reminderStatus = ReminderStatus.DISABLED
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        reminderStatus = cleaningReminder.refresh()
+        if (::content.isInitialized && page == Page.HOME) render()
+    }
     private lateinit var roomNameInput: EditText
     private lateinit var taskTitleInput: EditText
     private lateinit var taskDurationInput: EditText
@@ -98,6 +126,7 @@ class MainActivity : ComponentActivity() {
         editedRoomId = savedInstanceState?.getString("room_id")
         editedTaskId = savedInstanceState?.getString("task_id")
         budget = savedInstanceState?.getInt("budget", 15)?.takeIf { it in HomePlanner.BUDGETS } ?: 15
+        planRoomId = savedInstanceState?.getString("plan_room_id")
         taskFilter = savedInstanceState?.getString("filter")?.let { runCatching { TaskStatus.valueOf(it) }.getOrNull() }
         restoredDraft = savedInstanceState?.getBundle("draft")
         banner = BannerController(this)
@@ -125,27 +154,44 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(adHost, matchWrap())
         setContentView(root)
+        if (savedInstanceState == null) openReminderPlan(intent)
         render(true)
         banner.attach(adHost)
     }
 
     override fun onStart() {
         super.onStart()
+        visible = true
+        updateTimerPanel()
         if (::banner.isInitialized) banner.onStart()
     }
 
     override fun onResume() {
         super.onResume()
+        if (!::content.isInitialized) return
+        val refreshed = cleaningReminder.refresh()
+        val reminderChanged = refreshed != reminderStatus
+        reminderStatus = refreshed
         // Calendar-based suggestions may change while the app is in the background.
-        if (::content.isInitialized && renderedOn != repository.today) {
+        if (renderedOn != repository.today) {
             when (page) {
                 Page.HOME, Page.TASKS, Page.PLAN -> render()
-                else -> Unit // Keep unsaved editor fields and the active session intact.
+                else -> Unit
             }
+        } else if (reminderChanged && page == Page.HOME) {
+            render()
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::content.isInitialized && openReminderPlan(intent)) render(true)
+    }
+
     override fun onStop() {
+        visible = false
+        timerHandler.removeCallbacks(timerTick)
         if (::banner.isInitialized) banner.onStop()
         super.onStop()
     }
@@ -161,6 +207,7 @@ class MainActivity : ComponentActivity() {
         outState.putString("room_id", editedRoomId)
         outState.putString("task_id", editedTaskId)
         outState.putInt("budget", budget)
+        outState.putString("plan_room_id", planRoomId)
         outState.putString("filter", taskFilter?.name)
         if (page == Page.TASK_EDITOR && ::taskTitleInput.isInitialized) {
             outState.putBundle("draft", Bundle().apply {
@@ -256,6 +303,10 @@ class MainActivity : ComponentActivity() {
 
     private fun render(resetScroll: Boolean = false) {
         val oldY = if (resetScroll) 0 else scroll.scrollY
+        timerHandler.removeCallbacks(timerTick)
+        timerPanel = null
+        timerReadout = null
+        displayedTimerState = null
         content.removeAllViews()
         if (!repository.state.onboardingComplete) {
             showWelcome()
@@ -285,7 +336,10 @@ class MainActivity : ComponentActivity() {
         title(getString(R.string.app_name), false)
         section(getString(R.string.welcome_title))
         body(getString(R.string.welcome_body))
-        content.addView(button(getString(R.string.starter_templates), R.id.onboarding_templates, true) {
+        content.addView(button(getString(R.string.quick_five_minutes), R.id.home_quick_five, true) {
+            offerQuickPlan()
+        }, matchWrap(12))
+        content.addView(button(getString(R.string.starter_templates), R.id.onboarding_templates) {
             commit({ repository.applyStarterTemplates(locale.language) }) { navigate(Page.HOME) }
         }, matchWrap(12))
         content.addView(button(getString(R.string.start_empty), R.id.onboarding_empty) {
@@ -308,16 +362,30 @@ class MainActivity : ComponentActivity() {
             body(getString(R.string.resume_summary, session.completedCount, session.items.size, session.budgetMinutes))
             content.addView(button(getString(R.string.resume_session), R.id.home_resume, true) { navigate(Page.SESSION) }, matchWrap())
         }
+        if (state.activeSession == null) {
+            state.planDraft?.let { saved ->
+                content.addView(button(getString(R.string.resume_plan, saved.budgetMinutes), R.id.home_resume_plan) {
+                    openPlan(saved.budgetMinutes, saved.roomId)
+                }, matchWrap(12))
+            }
+        }
         section(getString(R.string.choose_time))
         body(getString(R.string.choose_time_hint))
         listOf(5 to R.id.home_pick_5, 15 to R.id.home_pick_15, 30 to R.id.home_pick_30).forEach { (minutes, id) ->
             content.addView(button(getString(R.string.pick_minutes, minutes), id, minutes == 15) { chooseBudget(minutes) }, matchWrap(8))
         }
-        if (state.tasks.isEmpty()) body(getString(R.string.home_empty))
+        if (state.tasks.isEmpty()) {
+            body(getString(R.string.home_empty))
+            if (state.activeSession == null) content.addView(button(getString(R.string.quick_five_minutes), R.id.home_quick_five) {
+                offerQuickPlan()
+            }, matchWrap(8))
+        }
         section(getString(R.string.my_tasks))
         content.addView(button(getString(R.string.my_tasks), R.id.home_tasks) { navigate(Page.TASKS) }, matchWrap(8))
         content.addView(button(getString(R.string.rooms), R.id.home_rooms) { navigate(Page.ROOMS) }, matchWrap(8))
         content.addView(button(getString(R.string.history), R.id.home_history) { navigate(Page.HISTORY) }, matchWrap(8))
+        content.addView(button(getString(R.string.cleaning_reminder), R.id.home_reminder) { editReminder() }, matchWrap(12))
+        if (cleaningReminder.settings().enabled) body(getString(reminderStatusLabel()))
         body(getString(R.string.offline_note))
         content.addView(button(getString(R.string.privacy_choice), R.id.privacy_choice) { banner.showPrivacyChoice() }, matchWrap(10))
         content.addView(button(getString(R.string.privacy_policy), R.id.privacy_policy) { banner.openPrivacyPolicy() }, matchWrap(8))
@@ -489,39 +557,102 @@ class MainActivity : ComponentActivity() {
         clearLastDoneButton.visibility = if (chosenLastDone == null) View.GONE else View.VISIBLE
     }
 
-    private fun chooseBudget(minutes: Int) {
-        if (repository.state.activeSession == null) {
+    private fun offerQuickPlan() {
+        confirm(R.string.quick_five_minutes, R.string.quick_five_examples, R.string.quick_five_accept) {
+            commit({ repository.startFiveMinutePlanWithTemplates(locale.language) }) {
+                budget = 5
+                planRoomId = null
+                navigate(Page.PLAN)
+            }
+        }
+    }
+
+    private fun validPlanRoom(roomId: String?): String? =
+        roomId?.takeIf { id -> repository.state.rooms.any { it.id == id } }
+
+    private fun openPlan(minutes: Int, roomId: String?) {
+        val selected = validPlanRoom(roomId)
+        commit({ repository.preparePlan(minutes, selected) }) {
             budget = minutes
+            planRoomId = selected
             navigate(Page.PLAN)
+        }
+    }
+
+    private fun chooseBudget(minutes: Int) {
+        val savedRoom = repository.state.planDraft?.takeIf { it.budgetMinutes == minutes }?.roomId
+        if (repository.state.activeSession == null) {
+            openPlan(minutes, savedRoom)
         } else {
             AlertDialog.Builder(this)
                 .setTitle(R.string.active_session_title)
                 .setMessage(R.string.active_session_body)
                 .setPositiveButton(R.string.resume_session) { _, _ -> navigate(Page.SESSION) }
                 .setNeutralButton(R.string.close_and_pick) { _, _ ->
-                    commit({ repository.cancelSession() }) { budget = minutes; navigate(Page.PLAN) }
+                    commit({ repository.cancelSession() }) {
+                        sessionTimer.clearUnless(null)
+                        openPlan(minutes, savedRoom)
+                    }
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
         }
     }
 
+    private fun openReminderPlan(intent: Intent?): Boolean {
+        if (intent?.action != CleaningReminderController.ACTION_OPEN_PLAN) return false
+        intent.action = null
+        if (repository.state.activeSession != null) {
+            page = Page.SESSION
+        } else {
+            val saved = repository.state.planDraft
+            budget = saved?.budgetMinutes ?: 15
+            planRoomId = validPlanRoom(saved?.roomId)
+            page = Page.PLAN
+        }
+        return true
+    }
+
     private fun showPlan() {
         title(getString(R.string.session_preview))
-        val plan = repository.planSession(budget)
+        planRoomId = validPlanRoom(planRoomId)
+        val plan = repository.planSession(budget, planRoomId)
+        val roomLabel = planRoomId?.let(::roomName) ?: getString(R.string.plan_all_rooms)
+        content.addView(button(getString(R.string.plan_room_scope, roomLabel), R.id.plan_room_scope) {
+            pickPlanRoom()
+        }, matchWrap(12))
         content.addView(text(getString(R.string.plan_total, plan.totalMinutes, plan.budgetMinutes), 22f, forest, true).apply {
             id = R.id.plan_total
             background = shape(sage)
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }, matchWrap(12))
+        content.addView(text(getString(R.string.plan_remaining, plan.remainingMinutes), 16f, muted).apply {
+            id = R.id.plan_remaining
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }, matchWrap(8))
         body(getString(R.string.planner_explanation))
         if (plan.outcome == PlanOutcome.READY) {
-            plan.items.forEach { item -> content.addView(sessionCard(item, false), matchWrap(12)) }
+            plan.items.forEach { item ->
+                val card = sessionCard(item, false)
+                if (repository.replacementOptions(budget, planRoomId, item.taskId).isNotEmpty()) {
+                    card.addView(button(getString(R.string.plan_replace), R.id.plan_replace).apply {
+                        contentDescription = getString(R.string.plan_replace_accessibility, item.title)
+                        setOnClickListener { offerReplacement(item) }
+                    }, matchWrap(10))
+                }
+                content.addView(card, matchWrap(12))
+            }
             body(getString(R.string.plan_read_only))
             content.addView(button(getString(R.string.start_session), R.id.plan_start, true) {
-                commit({ repository.startSession(budget) }) {
+                commit({ repository.startSession(budget, planRoomId) }) {
+                    sessionTimer.clearUnless(repository.state.activeSession?.id)
                     navigate(if (repository.state.activeSession == null) Page.PLAN else Page.SESSION)
                 }
+            }, matchWrap(10))
+        } else if (plan.outcome == PlanOutcome.NEEDS_REFRESH) {
+            body(getString(R.string.plan_changed))
+            content.addView(button(getString(R.string.plan_refresh), R.id.plan_refresh, true) {
+                commit({ repository.resetPlan(budget, planRoomId) })
             }, matchWrap(10))
         } else {
             val isNoDue = plan.outcome == PlanOutcome.NO_DUE_TASKS
@@ -537,6 +668,147 @@ class MainActivity : ComponentActivity() {
         showExclusions(plan.excluded)
     }
 
+    private fun pickPlanRoom() {
+        val rooms = repository.state.rooms
+        val labels = listOf(getString(R.string.plan_all_rooms)) + rooms.map(Room::name)
+        AlertDialog.Builder(this).setTitle(R.string.plan_select_room)
+            .setSingleChoiceItems(labels.toTypedArray(), rooms.indexOfFirst { it.id == planRoomId } + 1) { dialog, index ->
+                val selected = rooms.getOrNull(index - 1)?.id
+                dialog.dismiss()
+                if (selected != planRoomId) openPlan(budget, selected)
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun offerReplacement(item: SessionItem) {
+        val options = repository.replacementOptions(budget, planRoomId, item.taskId)
+        if (options.isEmpty()) return
+        val choices = options.map { getString(R.string.plan_replace_choice, it.title, it.durationMinutes) }
+        AlertDialog.Builder(this).setTitle(getString(R.string.plan_replace_accessibility, item.title))
+            .setItems(choices.toTypedArray()) { _, index ->
+                commit({ repository.replacePlanTask(budget, planRoomId, item.taskId, options[index].taskId) })
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun updateTimerPanel() {
+        timerHandler.removeCallbacks(timerTick)
+        val panel = timerPanel ?: return
+        val session = repository.state.activeSession ?: return
+        val reading = sessionTimer.reading(session.id)
+        if (displayedTimerState != reading.state) {
+            displayedTimerState = reading.state
+            panel.removeAllViews()
+            panel.addView(text(getString(R.string.session_timer_title), 20f, forest, true))
+            val readout = text("", 18f, forest, true).apply {
+                id = R.id.timer_readout
+                if (reading.state == SessionTimerState.EXPIRED) {
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                }
+            }
+            timerReadout = readout
+            panel.addView(readout, matchWrap(8))
+            val action = when (reading.state) {
+                SessionTimerState.OFF -> R.string.timer_start to { sessionTimer.start(session.id, session.budgetMinutes) }
+                SessionTimerState.RUNNING -> R.string.timer_pause to { sessionTimer.pause(session.id) }
+                SessionTimerState.PAUSED -> R.string.timer_resume to { sessionTimer.resume(session.id) }
+                SessionTimerState.EXPIRED -> R.string.timer_hide to { sessionTimer.stop(session.id) }
+            }
+            panel.addView(button(getString(action.first), R.id.timer_action) {
+                commit({ check(action.second()) }) { updateTimerPanel() }
+            }, matchWrap(8))
+            if (reading.state == SessionTimerState.RUNNING || reading.state == SessionTimerState.PAUSED) {
+                panel.addView(button(getString(R.string.timer_hide), R.id.timer_hide) {
+                    commit({ check(sessionTimer.stop(session.id)) }) { updateTimerPanel() }
+                }, matchWrap(8))
+            }
+        }
+        val seconds = (reading.remainingMillis + 999L) / 1000L
+        val clock = String.format(locale, "%d:%02d", seconds / 60L, seconds % 60L)
+        val label = when (reading.state) {
+            SessionTimerState.OFF -> getString(R.string.timer_help)
+            SessionTimerState.RUNNING -> clock
+            SessionTimerState.PAUSED -> getString(R.string.timer_paused, clock)
+            SessionTimerState.EXPIRED -> getString(R.string.timer_expired)
+        }
+        timerReadout?.let { if (label != it.text.toString()) it.text = label }
+        if (visible && reading.state == SessionTimerState.RUNNING) timerHandler.postDelayed(timerTick, 250L)
+    }
+
+    private fun reminderStatusLabel(): Int = when (reminderStatus) {
+        ReminderStatus.DISABLED -> R.string.cleaning_reminder_disabled
+        ReminderStatus.NOTIFICATIONS_BLOCKED -> R.string.cleaning_reminder_no_permission
+        ReminderStatus.SCHEDULED -> R.string.cleaning_reminder_scheduled
+        ReminderStatus.UNAVAILABLE -> R.string.cleaning_reminder_unavailable
+    }
+
+    private fun editReminder() {
+        val saved = cleaningReminder.settings()
+        var hour = saved.hour
+        var minute = saved.minute
+        val enabled = CheckBox(this).apply {
+            id = R.id.reminder_enabled
+            text = getString(R.string.cleaning_reminder_enable)
+            textSize = 17f
+            isChecked = saved.enabled
+        }
+        val config = column().apply { setPadding(dp(20), dp(12), dp(20), dp(16)) }
+        config.addView(enabled, matchWrap())
+        config.addView(text(getString(reminderStatusLabel()), 15f, muted), matchWrap(6))
+        val format = android.text.format.DateFormat.getTimeFormat(this)
+        fun timeLabel(): String {
+            val localTime = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+            }
+            return getString(R.string.cleaning_reminder_time, format.format(localTime.time))
+        }
+        val timeButton = button(timeLabel(), R.id.reminder_time)
+        timeButton.setOnClickListener {
+            TimePickerDialog(this, { _, chosenHour, chosenMinute ->
+                hour = chosenHour
+                minute = chosenMinute
+                timeButton.text = timeLabel()
+            }, hour, minute, android.text.format.DateFormat.is24HourFormat(this)).show()
+        }
+        config.addView(timeButton, matchWrap(8))
+        config.addView(text(getString(R.string.cleaning_reminder_days), 17f, forest, true), matchWrap(8))
+        val days = DayOfWeek.values().associateWith { day ->
+            CheckBox(this).apply {
+                text = day.getDisplayName(TextStyle.FULL_STANDALONE, locale)
+                textSize = 17f
+                minimumHeight = dp(48)
+                isChecked = day in saved.days
+                config.addView(this, matchWrap())
+            }
+        }
+        val dialogContent = ScrollView(this).apply { addView(config) }
+        val builder = AlertDialog.Builder(this).setTitle(R.string.cleaning_reminder)
+            .setView(dialogContent)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.cleaning_reminder_save, null)
+        if (reminderStatus == ReminderStatus.NOTIFICATIONS_BLOCKED && Build.VERSION.SDK_INT >= 26) {
+            builder.setNeutralButton(R.string.cleaning_reminder_settings) { _, _ ->
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            }
+        }
+        val dialog = builder.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val selected = days.filterValues { it.isChecked }.keys
+            if (enabled.isChecked && selected.isEmpty()) {
+                Toast.makeText(this, R.string.cleaning_reminder_select_day, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val newSettings = ReminderSettings(enabled.isChecked, selected, hour, minute)
+            commit({ check(cleaningReminder.save(newSettings)) }) {
+                dialog.dismiss()
+                reminderStatus = cleaningReminder.refresh()
+                render()
+                if (newSettings.enabled && cleaningReminder.needsNotificationPermission()) {
+                    notificationPermission.launch(CleaningReminderController.NOTIFICATION_PERMISSION)
+                }
+            }
+        }
+    }
+
     private fun showSession() {
         val session = repository.state.activeSession ?: return
         title(getString(R.string.session_title))
@@ -546,18 +818,31 @@ class MainActivity : ComponentActivity() {
         }, matchWrap(12))
         body(getString(R.string.plan_total, session.totalMinutes, session.budgetMinutes))
         body(getString(R.string.session_hint))
+        timerPanel = card().apply { id = R.id.timer_panel }
+        timerPanel?.let { content.addView(it, matchWrap(12)) }
+        updateTimerPanel()
         val list = column().apply { id = R.id.session_list }
         content.addView(list, matchWrap())
         if (session.items.isEmpty()) list.addView(text(getString(R.string.session_no_items), 18f, muted))
         session.items.forEach { item -> list.addView(sessionCard(item, true), matchWrap(12)) }
         body(getString(R.string.finish_hint))
         content.addView(button(getString(R.string.finish_session), R.id.session_finish, true) {
-            commit({ repository.finishSession() }) { navigate(Page.HOME) }
+            commit({ repository.finishSession() }) {
+                sessionTimer.clearUnless(null)
+                navigate(Page.HOME)
+            }
         }, matchWrap(12))
-        content.addView(button(getString(R.string.pause_session), R.id.session_pause) { navigate(Page.HOME) }, matchWrap(8))
+        content.addView(button(getString(R.string.pause_session), R.id.session_pause) {
+            if (sessionTimer.reading(session.id).state == SessionTimerState.RUNNING) {
+                commit({ check(sessionTimer.pause(session.id)) }) { navigate(Page.HOME) }
+            } else navigate(Page.HOME)
+        }, matchWrap(8))
         content.addView(button(getString(R.string.cancel_session), R.id.session_cancel) {
             confirm(R.string.cancel_session_title, R.string.cancel_session_body, R.string.close) {
-                commit({ repository.cancelSession() }) { navigate(Page.HOME) }
+                commit({ repository.cancelSession() }) {
+                    sessionTimer.clearUnless(null)
+                    navigate(Page.HOME)
+                }
             }
         }, matchWrap(8))
         showExclusions(session.excluded)
@@ -605,6 +890,7 @@ class MainActivity : ComponentActivity() {
                 ExclusionReason.TOO_LONG -> R.string.excluded_too_long
                 ExclusionReason.BUDGET -> R.string.excluded_budget
                 ExclusionReason.TASK_UPDATED -> R.string.excluded_updated
+                ExclusionReason.MANUAL -> R.string.excluded_manual
             }, item.durationMinutes), 16f, muted), matchWrap(8))
             list.addView(card, matchWrap(10))
         }

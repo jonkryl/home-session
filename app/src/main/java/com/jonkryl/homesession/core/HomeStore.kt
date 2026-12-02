@@ -32,14 +32,26 @@ class HomeStore(
 
     fun applyStarterTemplates(language: String) {
         check(!state.onboardingComplete && state.rooms.isEmpty() && state.tasks.isEmpty()) { "Setup is already complete" }
-        val rooms = mutableListOf<Room>()
+        commit(withStarterTasks(language))
+    }
+
+    fun startFiveMinutePlanWithTemplates(language: String): SessionPlan {
+        check(state.activeSession == null && state.tasks.isEmpty()) { "Examples require an empty schedule" }
+        val next = withStarterTasks(language)
+        val plan = HomePlanner.plan(next, 5, today)
+        commit(next.copy(planDraft = PlanDraft(5, null, plan.items.map(SessionItem::taskId))))
+        return plan
+    }
+
+    private fun withStarterTasks(language: String): HomeState {
+        val rooms = state.rooms.toMutableList()
         val tasks = mutableListOf<HomeTask>()
         HomeTemplates.rooms(language).forEach { starter ->
-            val room = Room(newId(), starter.name)
-            rooms += room
+            val room = rooms.firstOrNull { it.name.equals(starter.name, ignoreCase = true) }
+                ?: Room(newId(), starter.name).also(rooms::add)
             tasks += starter.tasks.map { HomeTask(newId(), it.title, it.minutes, it.days, room.id, priority = it.priority) }
         }
-        commit(state.copy(rooms = rooms, tasks = tasks, onboardingComplete = true))
+        return state.copy(rooms = rooms, tasks = tasks, onboardingComplete = true, planDraft = null)
     }
 
     fun saveRoom(name: String, id: String? = null): Room {
@@ -54,7 +66,8 @@ class HomeStore(
     fun deleteRoom(id: String) {
         require(state.rooms.any { it.id == id }) { "Unknown room" }
         commit(reconcileSession(state.copy(rooms = state.rooms.filterNot { it.id == id },
-            tasks = state.tasks.map { if (it.roomId == id) it.copy(roomId = null) else it })))
+            tasks = state.tasks.map { if (it.roomId == id) it.copy(roomId = null) else it },
+            planDraft = state.planDraft?.takeUnless { it.roomId == id })))
     }
 
     fun newTask(title: String, durationMinutes: Int, intervalDays: Int, roomId: String?, lastDone: LocalDate? = null,
@@ -82,15 +95,55 @@ class HomeStore(
         commit(state.copy(tasks = state.tasks.filterNot { it.id == id }, activeSession = session))
     }
 
-    fun planSession(budgetMinutes: Int): SessionPlan = HomePlanner.plan(state, budgetMinutes, today)
+    fun planSession(budgetMinutes: Int, roomId: String? = null): SessionPlan =
+        resolvePlan(budgetMinutes, roomId, today)
+
+    fun preparePlan(budgetMinutes: Int, roomId: String? = null): SessionPlan {
+        check(state.activeSession == null) { "Continue or finish the current session first" }
+        return if (matchingDraft(budgetMinutes, roomId) != null) planSession(budgetMinutes, roomId)
+        else resetPlan(budgetMinutes, roomId)
+    }
+
+    fun resetPlan(budgetMinutes: Int, roomId: String? = null): SessionPlan {
+        check(state.activeSession == null) { "Continue or finish the current session first" }
+        val plan = HomePlanner.plan(state, budgetMinutes, today, roomId)
+        commit(state.copy(planDraft = PlanDraft(budgetMinutes, roomId, plan.items.map(SessionItem::taskId))))
+        return plan
+    }
+
+    fun replacementOptions(budgetMinutes: Int, roomId: String?, taskId: String): List<SessionItem> =
+        HomePlanner.replacementOptions(state, planSession(budgetMinutes, roomId), roomId, taskId)
+
+    fun replacePlanTask(budgetMinutes: Int, roomId: String?, taskId: String, replacementId: String): SessionPlan {
+        check(state.activeSession == null) { "Continue or finish the current session first" }
+        val day = today
+        val plan = resolvePlan(budgetMinutes, roomId, day)
+        val choices = HomePlanner.replacementOptions(state, plan, roomId, taskId)
+        require(choices.any { it.taskId == replacementId }) { "The replacement is no longer available" }
+        val taskIds = plan.items.map { if (it.taskId == taskId) replacementId else it.taskId }
+        val omitted = matchingDraft(budgetMinutes, roomId)?.omittedTaskIds.orEmpty() + taskId - replacementId
+        val draft = PlanDraft(budgetMinutes, roomId, taskIds, omitted)
+        val next = state.copy(planDraft = draft)
+        val updated = HomePlanner.planDraft(next, draft, day)
+        commit(next)
+        return updated
+    }
+
+    private fun resolvePlan(budgetMinutes: Int, roomId: String?, day: LocalDate): SessionPlan =
+        matchingDraft(budgetMinutes, roomId)?.let { HomePlanner.planDraft(state, it, day) }
+            ?: HomePlanner.plan(state, budgetMinutes, day, roomId)
+
+    private fun matchingDraft(budgetMinutes: Int, roomId: String?): PlanDraft? =
+        state.planDraft?.takeIf { it.budgetMinutes == budgetMinutes && it.roomId == roomId }
 
     /** A failed/empty proposal is returned honestly and does not create a resumable session. */
-    fun startSession(budgetMinutes: Int): SessionPlan {
+    fun startSession(budgetMinutes: Int, roomId: String? = null): SessionPlan {
         check(state.activeSession == null) { "Continue or finish the current session first" }
-        val plan = planSession(budgetMinutes)
+        val startedAt = nowMillis()
+        val plan = resolvePlan(budgetMinutes, roomId, localDate(startedAt))
         if (plan.outcome == PlanOutcome.READY) {
             commit(state.copy(activeSession = CleaningSession(newId(), plan.budgetMinutes, plan.plannedOn,
-                nowMillis(), plan.items, plan.excluded)))
+                startedAt, plan.items, plan.excluded), planDraft = null))
         }
         return plan
     }

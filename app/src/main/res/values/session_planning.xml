@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="home_quick_five" />
+    <item type="id" name="home_resume_plan" />
+    <item type="id" name="home_reminder" />
+    <item type="id" name="plan_room_scope" />
+    <item type="id" name="plan_remaining" />
+    <item type="id" name="plan_replace" />
+    <item type="id" name="plan_refresh" />
+    <item type="id" name="timer_panel" />
+    <item type="id" name="timer_readout" />
+    <item type="id" name="timer_action" />
+    <item type="id" name="timer_hide" />
+    <item type="id" name="reminder_enabled" />
+    <item type="id" name="reminder_time" />
+    <string name="quick_five_minutes">Try a five-minute plan</string>
+    <string name="quick_five_examples">Add a few sample chores and open an editable five-minute plan?</string>
+    <string name="quick_five_accept">Add samples and show plan</string>
+    <string name="resume_plan">Continue %1$d-minute plan</string>
+    <string name="plan_all_rooms">All rooms</string>
+    <string name="plan_room_scope">Room · %1$s</string>
+    <string name="plan_select_room">Choose a room for this plan</string>
+    <string name="plan_remaining">Time left in the plan · %1$d min</string>
+    <string name="plan_replace">Replace</string>
+    <string name="plan_replace_accessibility">Replace %1$s</string>
+    <string name="plan_replace_choice">%1$s · %2$d min</string>
+    <string name="plan_changed">The saved tasks are no longer due or have changed. Refresh the plan to see available chores.</string>
+    <string name="plan_refresh">Refresh plan</string>
+    <string name="excluded_manual">Replaced in this plan. Keeps its due date.</string>
+    <string name="session_timer_title">Session timer</string>
+    <string name="timer_help">Start the timer to count down your planned time.</string>
+    <string name="timer_start">Start timer</string>
+    <string name="timer_pause">Pause timer</string>
+    <string name="timer_resume">Resume timer</string>
+    <string name="timer_hide">Reset and hide timer</string>
+    <string name="timer_paused">Paused · %1$s</string>
+    <string name="timer_expired">Time is up. Mark the chores you finished below.</string>
+    <string name="cleaning_reminder">Cleaning reminder</string>
+    <string name="cleaning_reminder_enable">Remind me to clean</string>
+    <string name="cleaning_reminder_disabled">Reminder is off</string>
+    <string name="cleaning_reminder_no_permission">The schedule is saved. Allow notifications to receive reminders.</string>
+    <string name="cleaning_reminder_scheduled">Reminder is scheduled</string>
+    <string name="cleaning_reminder_unavailable">The reminder could not be scheduled. Try again later.</string>
+    <string name="cleaning_reminder_save">Save reminder</string>
+    <string name="cleaning_reminder_settings">Notification settings</string>
+    <string name="cleaning_reminder_select_day">Select at least one day</string>
+    <string name="cleaning_reminder_time">Reminder time · %1$s</string>
+    <string name="cleaning_reminder_days">Days of the week</string>
+</resources>

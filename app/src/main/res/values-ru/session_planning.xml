@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_five_minutes">Попробовать план на 5 минут</string>
+    <string name="quick_five_examples">Добавить несколько примеров дел и открыть план на пять минут? Список можно изменить.</string>
+    <string name="quick_five_accept">Добавить примеры и открыть план</string>
+    <string name="resume_plan">Продолжить план на %1$d мин.</string>
+    <string name="plan_all_rooms">Все комнаты</string>
+    <string name="plan_room_scope">Комната · %1$s</string>
+    <string name="plan_select_room">Выберите комнату для плана</string>
+    <string name="plan_remaining">Свободно в плане · %1$d мин.</string>
+    <string name="plan_replace">Заменить</string>
+    <string name="plan_replace_accessibility">Заменить «%1$s»</string>
+    <string name="plan_replace_choice">%1$s · %2$d мин.</string>
+    <string name="plan_changed">Сохранённые дела изменились или срок ещё не наступил. Обновите план, чтобы увидеть доступные дела.</string>
+    <string name="plan_refresh">Обновить план</string>
+    <string name="excluded_manual">Заменено в этом плане. Срок остался прежним.</string>
+    <string name="session_timer_title">Таймер уборки</string>
+    <string name="timer_help">Запустите отсчёт на выбранное время уборки.</string>
+    <string name="timer_start">Запустить таймер</string>
+    <string name="timer_pause">Приостановить таймер</string>
+    <string name="timer_resume">Продолжить отсчёт</string>
+    <string name="timer_hide">Сбросить и скрыть таймер</string>
+    <string name="timer_paused">На паузе · %1$s</string>
+    <string name="timer_expired">Время вышло. Отметьте выполненные дела в списке ниже.</string>
+    <string name="cleaning_reminder">Напоминание об уборке</string>
+    <string name="cleaning_reminder_enable">Напоминать об уборке</string>
+    <string name="cleaning_reminder_disabled">Напоминание выключено</string>
+    <string name="cleaning_reminder_no_permission">Расписание сохранено. Разрешите уведомления, чтобы получать напоминания.</string>
+    <string name="cleaning_reminder_scheduled">Напоминание запланировано</string>
+    <string name="cleaning_reminder_unavailable">Не получилось запланировать напоминание. Повторите позже.</string>
+    <string name="cleaning_reminder_save">Сохранить напоминание</string>
+    <string name="cleaning_reminder_settings">Настройки уведомлений</string>
+    <string name="cleaning_reminder_select_day">Выберите хотя бы один день</string>
+    <string name="cleaning_reminder_time">Время напоминания · %1$s</string>
+    <string name="cleaning_reminder_days">Дни недели</string>
+</resources>
