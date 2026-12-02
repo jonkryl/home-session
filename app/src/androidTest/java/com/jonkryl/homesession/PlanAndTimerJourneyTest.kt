@@ -159,9 +159,14 @@ class PlanAndTimerJourneyTest {
 
     private fun scheduledReminderPresent(): Boolean {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val pendingSection = Regex("(?:\\d+ pending alarms?|pending alarm batches):", RegexOption.IGNORE_CASE)
+        val reminderTag = "tag=*walarm*:${context.packageName}.action.CLEANING_REMINDER_ALARM"
         return ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("dumpsys alarm"))
             .bufferedReader().useLines { lines ->
-                lines.any { it.contains("tag=*walarm*:com.jonkryl.homesession.action.CLEANING_REMINDER_ALARM") }
+                lines.dropWhile { !pendingSection.matches(it.trim()) }
+                    .drop(1)
+                    .takeWhile { it.isBlank() || it.startsWith("    ") }
+                    .any { it.trim() == reminderTag }
             }
     }
 }
