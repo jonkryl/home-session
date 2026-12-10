@@ -55,7 +55,9 @@ import com.jonkryl.homesession.timing.SessionTimerController
 import com.jonkryl.homesession.timing.SessionTimerState
 import java.text.DateFormat
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
@@ -900,6 +902,12 @@ class MainActivity : ComponentActivity() {
     private fun showHistory() {
         title(getString(R.string.history))
         body(getString(R.string.history_hint))
+        val zone = ZoneId.systemDefault()
+        val today = repository.today
+        val completedToday = repository.state.history.count {
+            Instant.ofEpochMilli(it.completedAt).atZone(zone).toLocalDate() == today
+        }
+        if (completedToday > 0) body(getString(R.string.completed_today_count, completedToday))
         val list = column().apply { id = R.id.history_list }
         content.addView(list, matchWrap(8))
         if (repository.state.history.isEmpty()) list.addView(text(getString(R.string.history_empty), 17f, muted))

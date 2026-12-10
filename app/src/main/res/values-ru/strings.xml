@@ -141,4 +141,5 @@
     <string name="privacy_choice">Настройки приватности рекламы</string>
     <string name="privacy_policy">Политика конфиденциальности</string>
     <string name="advertisement">Реклама</string>
+    <string name="completed_today_count">Выполнено сегодня: %1$d</string>
 </resources>

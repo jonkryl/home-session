@@ -133,4 +133,5 @@
     <string name="privacy_choice">Ad privacy preferences</string>
     <string name="privacy_policy">Privacy policy</string>
     <string name="advertisement">Advertisement</string>
+    <string name="completed_today_count">Completed today: %1$d</string>
 </resources>
