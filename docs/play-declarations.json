@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "preparedOn": "2026-10-06",
+  "preparedOn": "2026-12-16",
   "packageName": "com.jonkryl.homesession",
   "status": "appmetrica_update_prepared_not_submitted",
   "contactEmail": "jonkryl@gmail.com",
@@ -35,7 +35,7 @@
       "nativeCrashReporting": false,
       "anrMonitoring": false,
       "purchaseAutoTracking": false,
-      "customEvents": false,
+      "customEvents": true,
       "userContentSent": false,
       "personalizationChoiceDisablesAnalytics": false
     }
@@ -50,11 +50,9 @@
     "answer": "Yes"
   },
   "advertisingId": {
-    "answer": "Yes",
-    "purposes": [
-      "Advertising or marketing"
-    ],
-    "basis": "The exact SDK8.5.0 includes AdvertisingIdClient and direct service fallback API paths. Removing AD_ID is distinct from SDK API usage and residual technical identifiers. Nonzero Google Advertising ID is not claimed for target36 with permission removed."
+    "answer": "No",
+    "purposes": [],
+    "basis": "The verified 1.0.6 (7) AAB targets API 36 and deliberately removes AD_ID. Google's documented target-33-and-higher behavior returns a zero Google advertising ID without this permission. SDK identifier API paths do not grant access to a nonzero Google AAID. Other technical identifiers remain disclosed separately under Data Safety; their absence is not claimed."
   },
   "dataSafety": {
     "collectsOrSharesUserData": true,
@@ -116,7 +114,7 @@
         "sharingPurposes": [
           "Analytics"
         ],
-        "basis": "Conservative disclosure of installation/session and app-open statistics; no raw record content or custom actions."
+        "basis": "Installation/session statistics and fixed banner events for requests, loading, failures and impressions, with app version, a fixed reason and numeric SDK error code when available. No room, task, cleaning-session or journal content is included."
       },
       "Other app performance data": {
         "collected": true,
@@ -195,6 +193,7 @@
     "https://yandex.ru/support/direct/en/efficiency/geotargeting",
     "https://support.google.com/googleplay/android-developer/answer/10787469?hl=en",
     "https://yandex.com/legal/international_ads_privacy_policy/en/",
-    "https://appmetrica.yandex.com/docs/en/data-security/google-data-safety"
+    "https://appmetrica.yandex.com/docs/en/data-security/google-data-safety",
+    "https://developers.google.com/android/reference/com/google/android/gms/ads/identifier/AdvertisingIdClient.Info"
   ]
 }
