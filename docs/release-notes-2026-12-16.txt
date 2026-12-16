@@ -1,0 +1,5 @@
+ru-RU
+Улучшили диагностику загрузки рекламы. Комнаты, задачи и журнал уборки остаются на устройстве.
+
+en-US
+Improved ad loading diagnostics. Rooms, tasks and the cleaning journal stay on your device.

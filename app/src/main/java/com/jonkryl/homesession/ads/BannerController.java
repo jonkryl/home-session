@@ -28,6 +28,9 @@ import com.yandex.mobile.ads.common.AdRequest;
 import com.yandex.mobile.ads.common.AdRequestError;
 import com.yandex.mobile.ads.common.ImpressionData;
 import com.yandex.mobile.ads.common.YandexAds;
+import io.appmetrica.analytics.AppMetrica;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Owns one foreground banner outside cleaning controls. All state changes happen on the main thread.
@@ -115,6 +118,7 @@ public final class BannerController {
         started = false;
         cancelRetry();
         cancelTimeout();
+        if (banner != null) event("discarded", "host_stopped", null);
         releaseBanner();
         if (connectivity != null && networkRegistered) {
             try { connectivity.unregisterNetworkCallback(networkCallback); }
@@ -137,15 +141,18 @@ public final class BannerController {
         if (initialized) { requestBanner(); return; }
         if (initializing) return;
         initializing = true;
+        event("init_requested", null, null);
         try {
             YandexAds.initialize(activity.getApplicationContext(), () -> handler.post(() -> {
                 if (destroyed) return;
                 initializing = false;
                 initialized = true;
+                event("initialized", null, null);
                 requestBanner();
             }));
         } catch (RuntimeException ignored) {
             initializing = false;
+            event("init_failed", "sdk_exception", null);
             scheduleRetry();
         }
     }
@@ -178,35 +185,59 @@ public final class BannerController {
                     loading = false;
                     cancelTimeout();
                     retries.reset();
+                    event("loaded", null, null);
                 });
             }
             @Override public void onAdFailedToLoad(AdRequestError error) {
                 handler.post(() -> {
                     if (banner != view || destroyed) return;
+                    event("load_failed", "sdk_callback", error == null ? null : error.getCode());
                     cancelTimeout();
                     releaseBanner();
                     scheduleRetry();
                 });
             }
-            @Override public void onAdClicked() { }
-            @Override public void onImpression(ImpressionData data) { }
+            @Override public void onAdClicked() {
+                handler.post(() -> { if (!destroyed && banner == view) event("clicked", null, null); });
+            }
+            @Override public void onImpression(ImpressionData data) {
+                handler.post(() -> { if (!destroyed && banner == view) event("impression", null, null); });
+            }
         });
         host.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         timeout = () -> {
             if (banner != view || destroyed || !loading) return;
+            event("load_failed", "timeout", null);
             releaseBanner();
             scheduleRetry();
         };
         handler.postDelayed(timeout, REQUEST_TIMEOUT_MS);
         try {
             // Debug uses the SDK demo block; release is guarded to contain its own real R-M block.
+            event("requested", null, null);
             view.loadAd(new AdRequest.Builder(BuildConfig.YANDEX_BANNER_ID).build());
         } catch (RuntimeException ignored) {
+            event("load_failed", "sdk_exception", null);
             cancelTimeout();
             releaseBanner();
             scheduleRetry();
         }
+    }
+
+    /** Fixed technical fields only; cleaning records and SDK messages never enter analytics. */
+    private void event(String stage, String reason, Integer sdkCode) {
+        if (BuildConfig.APPMETRICA_API_KEY.trim().isEmpty()) return;
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("placement", "footer_banner");
+        fields.put("format", "banner");
+        fields.put("stage", stage);
+        fields.put("app_version", BuildConfig.VERSION_NAME);
+        fields.put("test_build", BuildConfig.DEBUG);
+        if (reason != null) fields.put("reason", reason);
+        if (sdkCode != null) fields.put("sdk_code", sdkCode);
+        try { AppMetrica.reportEvent("ad_event", fields); }
+        catch (RuntimeException ignored) { /* Analytics never affects the cleaning session. */ }
     }
 
     private void scheduleRetry() {
