@@ -12,6 +12,7 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -41,7 +42,7 @@ public final class BannerController {
     private final Activity activity;
     private final SharedPreferences preferences;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final AdRetryPolicy retries = new AdRetryPolicy();
+    private static final AdRetryPolicy RETRIES = new AdRetryPolicy();
     private final ConnectivityManager connectivity;
     private final boolean russian;
     private FrameLayout host;
@@ -54,6 +55,8 @@ public final class BannerController {
     private boolean networkRegistered;
     private boolean networkAvailable;
     private boolean loading;
+    private int attempt;
+    private boolean sdkRefresh;
     private Runnable timeout;
     private Runnable pendingRetry;
 
@@ -70,11 +73,7 @@ public final class BannerController {
                         boolean available = hasNetwork();
                         boolean restored = available && !networkAvailable;
                         networkAvailable = available;
-                        if (restored) {
-                            cancelRetry();
-                            retries.reset();
-                            requestBanner();
-                        }
+                        if (restored) requestBanner();
                     });
                 }
             };
@@ -89,6 +88,9 @@ public final class BannerController {
     public void attach(FrameLayout container) {
         if (destroyed || host != null) return;
         host = container;
+        host.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right > left && oldRight <= oldLeft) v.post(this::requestBanner);
+        });
         host.setContentDescription(text("Реклама", "Advertisement"));
         host.post(() -> {
             reserveSlot();
@@ -100,7 +102,7 @@ public final class BannerController {
     public void onStart() {
         if (destroyed) return;
         started = true;
-        retries.reset();
+        RETRIES.onForeground();
         networkAvailable = hasNetwork();
         if (connectivity != null && !networkRegistered) {
             try {
@@ -136,10 +138,10 @@ public final class BannerController {
     }
 
     private void initialize() {
-        if (destroyed || !preferences.getBoolean("choice_set", false)) return;
+        if (destroyed || !started || !preferences.getBoolean("choice_set", false)) return;
         applyPrivacy();
         if (initialized) { requestBanner(); return; }
-        if (initializing) return;
+        if (initializing || !readyForRequest()) return;
         initializing = true;
         event("init_requested", null, null);
         try {
@@ -153,7 +155,7 @@ public final class BannerController {
         } catch (RuntimeException ignored) {
             initializing = false;
             event("init_failed", "sdk_exception", null);
-            scheduleRetry();
+            recordFailure();
         }
     }
 
@@ -172,8 +174,23 @@ public final class BannerController {
         if (destroyed || !started || activity.isFinishing() || activity.isDestroyed()
                 || host == null || !initialized || loading || banner != null || pendingRetry != null) return;
         if (!hasNetwork()) { networkAvailable = false; return; }
+        if (host.getWidth() <= 0 || !readyForRequest()) return;
         BannerAdSize size = reserveSlot();
-        if (size == null || host.getWidth() <= 0) return;
+        if (size == null) return;
+        attempt = RETRIES.begin(SystemClock.elapsedRealtime());
+        if (attempt == 0) return;
+        sdkRefresh = false;
+        try {
+            createAndLoad(size);
+        } catch (RuntimeException ignored) {
+            event("load_failed", "sdk_exception", null);
+            cancelTimeout();
+            releaseBanner();
+            recordFailure();
+        }
+    }
+
+    private void createAndLoad(BannerAdSize size) {
         final BannerAdView view = new BannerAdView(activity);
         banner = view;
         loading = true;
@@ -182,19 +199,21 @@ public final class BannerController {
             @Override public void onAdLoaded() {
                 handler.post(() -> {
                     if (banner != view || destroyed) return;
+                    sdkRefresh = !loading;
                     loading = false;
                     cancelTimeout();
-                    retries.reset();
+                    RETRIES.succeeded();
                     event("loaded", null, null);
                 });
             }
             @Override public void onAdFailedToLoad(AdRequestError error) {
                 handler.post(() -> {
                     if (banner != view || destroyed) return;
+                    sdkRefresh = !loading;
                     event("load_failed", "sdk_callback", error == null ? null : error.getCode());
                     cancelTimeout();
                     releaseBanner();
-                    scheduleRetry();
+                    recordFailure();
                 });
             }
             @Override public void onAdClicked() {
@@ -210,19 +229,11 @@ public final class BannerController {
             if (banner != view || destroyed || !loading) return;
             event("load_failed", "timeout", null);
             releaseBanner();
-            scheduleRetry();
+            recordFailure();
         };
         handler.postDelayed(timeout, REQUEST_TIMEOUT_MS);
-        try {
-            // Debug uses the SDK demo block; release is guarded to contain its own real R-M block.
-            event("requested", null, null);
-            view.loadAd(new AdRequest.Builder(BuildConfig.YANDEX_BANNER_ID).build());
-        } catch (RuntimeException ignored) {
-            event("load_failed", "sdk_exception", null);
-            cancelTimeout();
-            releaseBanner();
-            scheduleRetry();
-        }
+        event("requested", null, null);
+        view.loadAd(new AdRequest.Builder(BuildConfig.YANDEX_BANNER_ID).build());
     }
 
     /** Fixed technical fields only; cleaning records and SDK messages never enter analytics. */
@@ -234,21 +245,34 @@ public final class BannerController {
         fields.put("stage", stage);
         fields.put("app_version", BuildConfig.VERSION_NAME);
         fields.put("test_build", BuildConfig.DEBUG);
+        if (attempt > 0) {
+            fields.put("request_kind", sdkRefresh ? "sdk_refresh" : attempt == 1 ? "initial" : "retry");
+            if (!sdkRefresh) fields.put("attempt", attempt);
+        }
         if (reason != null) fields.put("reason", reason);
         if (sdkCode != null) fields.put("sdk_code", sdkCode);
         try { AppMetrica.reportEvent("ad_event", fields); }
         catch (RuntimeException ignored) { /* Analytics never affects the cleaning session. */ }
     }
 
-    private void scheduleRetry() {
-        if (destroyed || !started || pendingRetry != null) return;
-        long delay = retries.failed();
-        if (delay < 0) return;
-        pendingRetry = () -> {
-            pendingRetry = null;
-            if (initialized) requestBanner(); else initialize();
-        };
-        handler.postDelayed(pendingRetry, delay);
+    private void recordFailure() {
+        RETRIES.failed(SystemClock.elapsedRealtime());
+        readyForRequest();
+    }
+
+    /** The same gate covers SDK errors, callbacks from network changes and foreground resumes. */
+    private boolean readyForRequest() {
+        if (destroyed || !started || pendingRetry != null) return false;
+        long delay = RETRIES.remainingDelay(SystemClock.elapsedRealtime());
+        if (delay == 0) return true;
+        if (delay > 0) {
+            pendingRetry = () -> {
+                pendingRetry = null;
+                if (initialized) requestBanner(); else initialize();
+            };
+            handler.postDelayed(pendingRetry, delay);
+        }
+        return false;
     }
 
     private void cancelRetry() {
@@ -337,7 +361,6 @@ public final class BannerController {
         cancelRetry();
         cancelTimeout();
         releaseBanner();
-        retries.reset();
         initialize();
     }
 

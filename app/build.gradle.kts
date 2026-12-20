@@ -16,8 +16,8 @@ android {
         applicationId = "com.jonkryl.homesession"
         minSdk = 24
         targetSdk = 36
-        versionCode = providers.gradleProperty("versionCode").orElse("7").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("1.0.6").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("8").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("1.0.7").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PRIVACY_POLICY_URL", "\"https://jonkryl.github.io/home-session/privacy/\"")
     }

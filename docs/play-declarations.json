@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "preparedOn": "2026-12-16",
+  "preparedOn": "2026-12-20",
   "packageName": "com.jonkryl.homesession",
   "status": "appmetrica_update_prepared_not_submitted",
   "contactEmail": "jonkryl@gmail.com",
@@ -24,7 +24,7 @@
     "purchases": false,
     "localDataPassedToAds": false,
     "localData": "Rooms; task title/duration/repeat interval/priority/last completion date; pending session; explicit completion journal. Private atomic app file. Deleting task retains past history snapshots. Clearing app storage removes all records/preferences.",
-    "retryPolicy": "One banner request at a time;45s watchdog; three delayed retries10/30/60s; fresh budget on foreground/network restoration",
+    "retryPolicy": "One banner request at a time with a 45s watchdog. Retry after 30s and 90s. Following three consecutive failures wait for a new foreground visit and a five-minute cooldown. Network changes preserve the deadline.",
     "appMetrica": {
       "sdk": "io.appmetrica.analytics:analytics:8.5.1",
       "releaseOnly": true,
@@ -114,7 +114,7 @@
         "sharingPurposes": [
           "Analytics"
         ],
-        "basis": "Installation/session statistics and fixed banner events for requests, loading, failures and impressions, with app version, a fixed reason and numeric SDK error code when available. No room, task, cleaning-session or journal content is included."
+        "basis": "Installation/session statistics and fixed banner events for requests, loading, failures and impressions, with app version, request kind, attempt number, a fixed reason and numeric SDK error code when available. No room, task, cleaning-session or journal content is included."
       },
       "Other app performance data": {
         "collected": true,

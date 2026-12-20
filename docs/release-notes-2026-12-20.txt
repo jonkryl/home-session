@@ -1,0 +1,5 @@
+ru-RU
+Сократили повторные запросы баннера при нестабильном соединении и возвращении в приложение. Таймер и план уборки работают как прежде.
+
+en-US
+Reduced repeat banner requests on unstable connections and when returning to the app. Your cleaning plan and timer work as before.
